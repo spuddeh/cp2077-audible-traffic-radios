@@ -1,6 +1,6 @@
 # Audible Traffic Radios
 
-A RED4ext plugin for Cyberpunk 2077 2.5 and 2.31 that lets you hear the radios playing in traffic cars, through the
+A mod for Cyberpunk 2077 2.5 and 2.51 that lets you hear the radios playing in traffic cars, through the
 game's own car radio sound.
 
 ## What it changes
@@ -30,6 +30,10 @@ Some of this is the game's own and only held back; some is new.
   own sound.
 - **Your own car follows your radio volume.** Your car heard from outside (summoned, or parked with its radio on)
   plays at a fixed level and follows the Car Radio volume slider, so at 0 it is silent outside too.
+- **Every station is as likely as the next.** A traffic car picks evenly from its own station list. The game leans
+  towards stations already playing nearby.
+- **Windows down.** One traffic car in four drives with a front window down, with or without its radio on.
+- **Quest cars are left out.** A car placed by a quest or the world plays no traffic radio until you take it.
 - **More stations on traffic.** Growl FM, Impulse, Dark Star and Royal Blue Radio, which no traffic car plays in
   the base game, are on themed cars: Growl FM on most cars, Impulse on sports cars, Dark Star on gang and nomad
   cars, Royal Blue Radio on executive cars and limousines.
@@ -45,11 +49,35 @@ verified before it is used, and on any other game build the plugin logs a line a
 **How it works, for modders:** [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md) - the game's radio gate, the mix,
 and the Wwise techniques (editing loaded objects in memory, per-voice parameters, the audio lock).
 
+## Settings
+
+In the Mod Settings menu, under Audible Traffic Radios:
+
+- **Traffic radio volume (dB)**: -12 to +6, 0 by default. Moves every traffic radio, and your own car heard from
+  outside. Each car keeps its own level around it.
+- **Difference between cars (dB)**: 0 to 12, 9 by default. How far apart the loudest and the quietest car are. At 0
+  every car is equally loud.
+- **Cars with their radio on (%)**: 0 to 100. 30, the default, is the game's own chance, which differs a little by car.
+- **Cars with windows down (%)**: 0 to 100, 25 by default. 0 leaves every window up.
+- **While your car radio is on**: off brings back the game's rule that only your own station plays.
+- **In fights and with a wanted level**: off lets combat and police music silence traffic radios, as in the game.
+- **Stations traffic cars can play**: a switch for each of the game's stations. RadioXL's stations have their own
+  traffic setting in RadioXL.
+- **Your car's radio is heard from outside**: off silences your own vehicles on the street.
+
 ## Install
 
-Copy `red4ext\plugins\AudibleTrafficRadios\` into the game folder, or install the archive with a mod manager.
-Requires [RED4ext](https://www.nexusmods.com/cyberpunk2077/mods/2380). There is one download per game version: the
-main one for 2.5 and `AudibleTrafficRadios_Game_2.31` for 2.31. Install the one for your game, not both.
+Install the archive with a mod manager, or extract it into the game folder. Requires:
+
+- [RED4ext](https://www.nexusmods.com/cyberpunk2077/mods/2380)
+- [redscript](https://www.nexusmods.com/cyberpunk2077/mods/1511)
+- [Mod Settings](https://www.nexusmods.com/cyberpunk2077/mods/4885)
+
+One download serves game 2.5 and 2.51. On game 2.31, use version 1.1.0.
+
+**To hear more than four stations at once, install
+[Radioport Fixes](https://www.nexusmods.com/cyberpunk2077/mods/33838) 1.4.0 or later.** The game plays only the four
+nearest stations, so on a busy street some traffic radios are silent. Radioport Fixes lifts that limit.
 
 Use it or Immersive NPC Car Stereos, not both: both make traffic cars play music, so with both a car can play
 two at once.
@@ -61,13 +89,12 @@ of that fade. On its own it does not make traffic radios heard.
 ## Build
 
 ```powershell
-pwsh -File plugin\build.ps1                # one DLL per game build
+pwsh -File plugin\build.ps1                # the release DLL
 pwsh -File plugin\build.ps1 -Variant tune  # the tuning build
 ```
 
-RED4ext.SDK fixes its type layouts and the runtime a plugin declares when the plugin is compiled, so each game
-build gets its own DLL, compiled against the SDK commit pinned for it in `plugin/builds.json` (2.5 to
-`red4ext/`, 2.31 to `compat/2.31/`). `build.ps1` exports each commit from a RED4ext.SDK clone (`-SdkRepo`).
+One DLL serves 2.5 and 2.51, whose RED4ext.SDK type layouts are the same. It is compiled against the SDK commit
+pinned in `plugin/builds.json`, which `build.ps1` exports from a RED4ext.SDK clone (`-SdkRepo`).
 The addresses the plugin uses for each game build are in `plugin/src/Build.hpp`. The tuning build reads
 `atr_tune.txt` beside the DLL and logs its own per-frame cost. It is for development only.
 

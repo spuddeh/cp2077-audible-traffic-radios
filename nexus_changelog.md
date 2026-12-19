@@ -1,5 +1,18 @@
 # Changelog
 
+### v1.2.0
+
+- Game 2.51 support. One download now serves 2.5 and 2.51. Game 2.31 stays on version 1.1.0.
+- New requirements: redscript and Mod Settings.
+- Traffic cars play a wider mix of stations: each car picks evenly from its station list.
+- To hear more than four stations at once, install Radioport Fixes 1.4.0 or later. It lifts the game's limit of four.
+- New: one traffic car in four drives with a front window down. The share is a setting.
+- New settings: traffic radio volume, how much cars differ in volume, and how many traffic cars have their radio on.
+- New settings: whether other radios play while your car radio is on, and whether traffic radios play through fights and a wanted level.
+- New setting: choose which of the game's stations traffic cars can play.
+- New setting: turn off your own car's radio heard from outside.
+- Fixed: quest cars, such as River's, no longer play a traffic radio.
+
 ### v1.1.0
 
 - Game 2.5 support.

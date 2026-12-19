@@ -33,6 +33,46 @@ constexpr StationTheme kThemes[] = {
     {"radio_station_08_jazz", false, {"villefort_cortes", "villefort_deleon", "limo"}},
 };
 
+// --- 13. how many cars have their radio on ---
+// A traffic car starts its radio with its engine at its sound set's radioPlaysWhenEngineStartsProbability, 0.21 to 0.35
+// in the game. The setting's default, 30, keeps every set's own value; below it they shrink together to 0, above it they
+// grow together to 1. Only TrafficVehicleEmitter::UpdateSounds reads it, so the player sets, all at 1, are scaled too:
+// a few traffic cars use one. Sets at 0 have no radio and stay there.
+constexpr int32_t kChanceDefault = 30;
+struct Chance
+{
+    float* value;
+    float own;  // the game's
+};
+std::vector<Chance> g_chances;  // filled once by ThemeStations, whose metadata stays loaded
+std::atomic<int32_t> g_chancePercent = kChanceDefault;
+
+void SetRadioChance(int32_t aPercent)
+{
+    g_chancePercent = (std::clamp)(aPercent, 0, 100);
+}
+
+// Every frame, on the game thread: writes the sets when the setting changed.
+void ApplyRadioChance()
+{
+    static int32_t applied = kChanceDefault;
+    const int32_t percent = g_chancePercent;
+    if (percent == applied || g_chances.empty())
+    {
+        return;
+    }
+    applied = percent;
+    for (const auto& chance : g_chances)
+    {
+        const float share = static_cast<float>(percent);
+        *chance.value = percent <= kChanceDefault
+                            ? chance.own * share / kChanceDefault
+                            : chance.own + (1.0f - chance.own) * (share - kChanceDefault) / (100 - kChanceDefault);
+    }
+    Log("cars with their radio on: " + std::to_string(percent) + "% across " + std::to_string(g_chances.size()) +
+        " sound sets (the game's own is " + std::to_string(kChanceDefault) + "%)");
+}
+
 void ThemeStations()
 {
     static bool done = false;
@@ -64,7 +104,8 @@ void ThemeStations()
     auto* entriesProp = cooked ? cooked->GetProperty("entries") : nullptr;
     auto* nameProp = vehicle ? vehicle->GetProperty("name") : nullptr;
     auto* listProp = vehicle ? vehicle->GetProperty("matchingStartupRadioStations") : nullptr;
-    if (!entriesProp || !nameProp || !listProp)
+    auto* chanceProp = vehicle ? vehicle->GetProperty("radioPlaysWhenEngineStartsProbability") : nullptr;
+    if (!entriesProp || !nameProp || !listProp || !chanceProp)
     {
         Log("traffic stations: the vehicle audio metadata is not this game build's - lists left as shipped");
         return;
@@ -80,6 +121,11 @@ void ThemeStations()
         if (!entry || !entry->GetType()->IsA(vehicle))
         {
             continue;
+        }
+        auto* chance = chanceProp->GetValuePtr<float>(entry.GetPtr());
+        if (*chance > 0.0f)
+        {
+            g_chances.push_back({chance, *chance});
         }
         auto& list = *listProp->GetValuePtr<RED4ext::DynArray<RED4ext::CName>>(entry.GetPtr());
         const auto holds = [&](RED4ext::CName aStation) {

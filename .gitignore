@@ -18,3 +18,5 @@ plugin/build-*/
 
 # Python
 __pycache__/
+# Nexus AI disclosure section, pasted on the site
+nexus_ai_disclaimer.txt

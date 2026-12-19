@@ -2,7 +2,7 @@
 // Mod Name: Audible Traffic Radios
 // Author: Spuddeh
 // Description: Lets the radios in traffic cars be heard, through the game's own car radio sound.
-// Mod Version: 1.1.0
+// Mod Version: 1.2.0
 // Credits: RED4ext by WopsS.
 // ======================================================================================
 //
@@ -22,6 +22,8 @@
 //   8. Combat and police music no longer duck traffic radios: their -96 dB duck on the NPC radio bus is set to 0.
 //   9. Open cars fill more of the street's echo: the receivers' area reverb send rises with openness.
 //  10. The player's own car, heard from outside, plays at the top of the range and follows the Car Radio slider.
+//  11. A traffic car picks its station evenly from its own list, instead of leaning towards stations already playing.
+//  12. A car a quest or the world placed has no traffic radio until the player takes it.
 //
 // **Every address is verified before it is used, and a value is written only over the one expected.** On any
 // other game build the plugin logs a line and changes nothing.
@@ -63,11 +65,8 @@ bool OnUpdate(RED4ext::CGameApplication*)
         }
         return false;
     }
-    static bool ducksDone = false;
-    if (!ducksDone)
-    {
-        ducksDone = LiftDucks();
-    }
+    SetDucks();
+    ApplyRadioChance();
 #ifdef ATR_TUNE
     ReadTuning();
     ThemeStations();
@@ -82,12 +81,14 @@ bool OnUpdate(RED4ext::CGameApplication*)
     }
 #else
     ThemeStations();
+    ApplySpread();
     LevelVoices();
     Muffle();
     ReadCars();
     OpenAir();
 #endif
     OwnCar();
+    LeaveQuestCars();
     return false;
 }
 } // namespace atr
@@ -102,10 +103,31 @@ std::string GameVersion()
     {
         return "an unknown version";
     }
-    // The game names its patches by minor and patch run together, with no trailing zero: RED4ext's 2.3.1 is
-    // 2.31 and its 2.5.0 is 2.5.
+    // The game names its patches by minor and patch run together, with no trailing zero: RED4ext's 2.5.1 is
+    // 2.51 and its 2.5.0 is 2.5.
     const auto* v = g_sdk->runtime;
     return std::to_string(v->major) + "." + std::to_string(v->minor) + (v->patch ? std::to_string(v->patch) : "");
+}
+
+// The running game's file version, which RED4ext compares with the one a plugin declares.
+RED4ext::v1::FileVer GameFileVersion()
+{
+    const HMODULE image = GetModuleHandleW(nullptr);
+    const HRSRC found = FindResourceW(image, MAKEINTRESOURCEW(1), MAKEINTRESOURCEW(16));  // RT_VERSION
+    const HGLOBAL loaded = found ? LoadResource(image, found) : nullptr;
+    const auto* data = loaded ? static_cast<const uint8_t*>(LockResource(loaded)) : nullptr;
+    const size_t size = found ? SizeofResource(image, found) : 0;
+    for (size_t i = 0; data && i + sizeof(VS_FIXEDFILEINFO) <= size; i += sizeof(DWORD))
+    {
+        VS_FIXEDFILEINFO info;
+        std::memcpy(&info, data + i, sizeof(info));
+        if (info.dwSignature == 0xFEEF04BD)
+        {
+            return RED4EXT_V1_FILEVER(HIWORD(info.dwFileVersionMS), LOWORD(info.dwFileVersionMS),
+                                      HIWORD(info.dwFileVersionLS), LOWORD(info.dwFileVersionLS));
+        }
+    }
+    return RED4EXT_V1_FILEVER(0, 0, 0, 0);
 }
 } // namespace
 
@@ -113,10 +135,15 @@ RED4EXT_C_EXPORT void RED4EXT_CALL Query(RED4ext::v1::PluginInfo* aInfo)
 {
     aInfo->name = L"AudibleTrafficRadios";
     aInfo->author = L"Spuddeh";
-    aInfo->version = RED4EXT_V1_SEMVER(1, 1, 0);
-    // The SDK's engine types (the script call frame, the engine) are laid out for one game build, so each build
-    // gets its own DLL, compiled against that build's SDK (plugin/build.ps1).
-    aInfo->runtime = RED4EXT_V1_RUNTIME_VERSION_LATEST;
+    aInfo->version = RED4EXT_V1_SEMVER(1, 2, 0);
+    // The SDK's engine types (the script call frame, the engine) are the same on 2.5 and 2.51, so one DLL serves
+    // both. RED4ext loads a plugin only on the exact version it declares: 2.5 is declared on 2.5, and 2.51
+    // everywhere else.
+    const RED4ext::v1::FileVer game = GameFileVersion();
+    const RED4ext::v1::FileVer v250 = RED4EXT_V1_RUNTIME_VERSION_2_50;
+    const bool is250 = game.major == v250.major && game.minor == v250.minor && game.build == v250.build &&
+                       game.revision == v250.revision;
+    aInfo->runtime = is250 ? v250 : RED4EXT_V1_RUNTIME_VERSION_2_51;
     aInfo->sdk = RED4EXT_V1_SDK_VERSION_CURRENT;
 }
 
@@ -139,6 +166,8 @@ RED4EXT_C_EXPORT bool RED4EXT_CALL Main(RED4ext::v1::PluginHandle aHandle,
                           ") - only the radio-gate patches and the station lists apply");
         PatchPredicate();
         PatchCarRadioRule();
+        HookPicker();
+        RED4ext::CRTTISystem::Get()->AddRegisterCallback(&RegisterNatives);
 #ifdef ATR_TUNE
         HookEqView(aHandle, aSdk);
         HookSendView(aHandle, aSdk);

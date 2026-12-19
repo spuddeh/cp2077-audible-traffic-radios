@@ -1,9 +1,12 @@
 # How Audible Traffic Radios works
 
 A technical write-up for modders: how Cyberpunk 2077 decides whether a traffic car's radio is heard, what this
-plugin changes, and the Wwise techniques it uses, which apply well beyond radios. Addresses are RVAs in the
-Cyberpunk 2077 2.31 executable; the 2.5 ones, and both builds' tables, are in `plugin/src/Build.hpp`. Every one
+plugin changes, and the Wwise techniques it uses, which apply well beyond radios. Addresses in this text are RVAs in
+the Cyberpunk 2077 2.31 executable; the 2.5 and 2.51 ones the plugin uses are in `plugin/src/Build.hpp`. Every one
 is checked byte for byte before use; on a build no table matches, the plugin logs a line and changes nothing.
+
+Game 2.51 compiles the station predicate as one block, so both gate patches have their own sites there
+(`plugin/src/Patches.cpp`).
 
 ## 1. Why traffic radios are not heard in vanilla
 
@@ -49,7 +52,8 @@ One byte: the mode 1 compare's immediate (`0x2a7831`) becomes `0xFF`, which no l
 ### Other radios play while the player's car radio is on
 
 Three bytes: the mode 2 branch's `sete al` (`0F 94 C0`) becomes `xor al, al; nop` (`32 C0 90`), so mode 2 plays
-like mode 0. The cold block is found through the predicate's `jne`, not by address.
+like mode 0. The cold block is found through the predicate's `jne`, not by address. The setting swaps the three bytes while
+the game runs, in one locked four-byte write, because the station update can be executing them.
 
 ### A level per car
 
@@ -68,12 +72,20 @@ it (0 to 9 dB):
   emitter (a plain `RadioEmitter`) keeps the same id at `+0x108`, the field `RadioEmitter::GetEntityId`
   (`0x9dac30`) returns, so a car keeps its level and is read for openness after it leaves traffic. A traffic
   emitter's `+0x108` is a different id.
-- **Weighted to the middle.** The share is the mean of three independent hashes, so most cars sit near +6 dB and
-  few at either end.
+- **Weighted to the middle.** The share is the mean of three independent hashes, so most cars sit near +4.5 dB and
+  few at either end. The setting for the difference between cars widens or narrows the range around that middle, and
+  levels every live voice again.
 - **Finding the voices.** Every frame, every listener of every station (engine root, hash `2549221846`, `+0xa8`
   audio system, `+0xe0` radio manager, stations at `+0x0`, count `+0xc`; listeners at station `+0x100`, count
   `+0x10c`). A kind 2 or 3 listener's broadcast event (`+0x120`) is matched by name in its sounds (`+0x58`, count
   `+0x64`; name `+0x8`, playing id `+0x44`, state `+0x59`, 3 = playing). Measured cost: about 1 µs per frame.
+
+### How many cars have their radio on
+
+A traffic car draws once as its engine starts and turns its radio on when the draw is at or under its sound set's
+`radioPlaysWhenEngineStartsProbability` (`TrafficVehicleEmitter::UpdateSounds`, the field's only reader; `+0x98` of the
+vehicle metadata). Traffic sets hold 0.21 to 0.35. The player sets hold 1, and a few traffic cars use one, so those always
+have it on. The setting keeps every value at 30, shrinks them together to 0 below it and grows them together to 1 above.
 
 ### Muffled from inside a car
 
@@ -126,6 +138,34 @@ and nomad variants, Royal Blue on the executive cars and limousines. Samizdat st
 Six lists spell Morro Rock `radio_station 01_att_rock`, which names no station; they are corrected. A list edited
 after load is the one traffic picks from.
 
+### An even station pick
+
+`RadioSystem::GetRandomStation(ArraySpan<CName>)` (RED4ext hash `68099298`; 2.5 `0x4407e0`, 2.51 `0xa0f140`) picks a
+traffic car's station from its list. The game splits the list into stations already playing and the rest: below its
+limit of four playing stations it takes a playing one 60% of the time, and at the limit only a playing one. So traffic
+gathers on a few stations. The plugin hooks the function and picks evenly from every station on the car's list, except
+the police station, which the game leaves out too, and the stations switched off in the settings. The station array is
+at `+0x0` (count `+0xc`) under the shared lock at `+0x279`, and a station's name comes from its vtable `+0x70`. With no
+station left, the original is called with an empty list, which gives the game's own "no station".
+
+Measured on 2.5 at one spot over 10 minutes, every car's radio on: 7.7 different stations a minute against 4.9, and the
+top three stations took 32% of picks against 36%.
+
+### Windows down on some traffic cars
+
+`VehicleComponent.EvaluateWindowState` runs once as a vehicle is set up, and shows any window whose state is already
+open in its open pose. The scripts mark the windows open just before it, on a share of crowd vehicles taken from the
+entity id. The state is set as the car is created, 90 to 150 m away. The glass follows at about 80 m, where the game
+starts animating the car: it drops in about 0.3 s.
+
+### Cars outside traffic
+
+A car placed by a quest or the world picks a station from its own sound set when its engine starts, through the same
+NPC receivers. It is recognised by `IsCrowdVehicle` being false, and is left alone when it is the player's
+(`IsPlayerVehicle`), stolen (`GetIsStolen`) or one the player has driven. **The game clears the crowd flag when a
+traffic car leaves its lane**, so the scripts name every traffic car to the plugin as it is created. Its voice is
+silenced with `atr_own_car` at -96 dB.
+
 ### The player's own car
 
 The player's own vehicle, while the player is not in it (summoned, or parked with its radio on), plays through the
@@ -133,14 +173,15 @@ NPC receivers like traffic. `vehicleBaseObject.IsPlayerVehicle`, called through 
 voice leaves the level spread for the top of the range, and a per-voice parameter of this plugin's, `atr_own_car`,
 carries the Car Radio slider's level: `volume_music_car_radio` (0 to 100, read global) through the curve the game
 puts on the player car's interior bus for that slider (silent, -16, -9, -5 and 0 dB at 0, 25, 50, 75 and 100). A
-Volume curve attached to the NPC mixer adds it. Measured on the voice: -9.0 dB at 50, -16.0 at 25, -96 at 0.
+Volume curve attached to the NPC mixer adds it. Measured on the voice: -9.0 dB at 50, -16.0 at 25, -96 at 0. The
+setting that turns the car's outside radio off uses the same parameter at -96 dB.
 
 ### Through fights and a wanted level
 
 `init.bnk` ducks `Music_Diagetic_Radios_Vehicle_NPC` (194813043) by -96 dB while `Music_Systemic_Combat` or
 `Music_Systemic_Police` plays, which outweighs the boost. Each ducking bus keeps its duck list at `+0x110` (count
 `+0x134`); an entry holds its target bus at `+0x08`, its volume at `+0x0c` and its property at `+0x1c`. The plugin
-sets the NPC bus's entry on both to 0 dB, once, under a tried Wwise lock, only over -96. The same buses' entries
+sets the NPC bus's entry on both to 0 dB, or back to -96 by the setting, under a tried Wwise lock, only over one of the two. The same buses' entries
 on the player radio bus are not touched, so the player's radio follows the game, or RadioXL's switches.
 
 ## 3. Editing loaded Wwise objects in memory

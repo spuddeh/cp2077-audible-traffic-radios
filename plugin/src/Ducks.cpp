@@ -1,4 +1,4 @@
-// Combat and police music leave traffic radios playing.
+// Combat and police music leave traffic radios playing, or silence them as in the game.
 
 #include "Atr.hpp"
 
@@ -17,15 +17,16 @@ constexpr uint32_t kDuckers[] = {
     318512183,   // Music_Systemic_Police
 };
 constexpr float kDuckVolume = -96.0f;
+std::atomic<bool> g_throughFights = true;
 
 enum class Duck
 {
     NotLoaded,
-    Lifted,
+    Set,
     Unexpected,
 };
 
-Duck SafeLiftDuck(uint32_t aDucker)
+Duck SafeSetDuck(uint32_t aDucker, float aVolume)
 {
     static const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     if (!g_build)
@@ -67,8 +68,8 @@ Duck SafeLiftDuck(uint32_t aDucker)
             {
                 return Duck::Unexpected;
             }
-            *reinterpret_cast<float*>(entry + 0x0c) = 0.0f;
-            return Duck::Lifted;
+            *reinterpret_cast<float*>(entry + 0x0c) = aVolume;
+            return Duck::Set;
         }
         return Duck::Unexpected;
     }
@@ -78,44 +79,55 @@ Duck SafeLiftDuck(uint32_t aDucker)
     }
 }
 
-// Tried each frame until both ducking buses are loaded; init.bnk stays loaded for the session, so one write holds.
-bool LiftDucks()
+// Every frame: writes each ducking bus that does not hold the setting yet. init.bnk stays loaded for the session, so
+// one write holds.
+void SetDucks()
 {
     static const auto lock = WwiseLock();
-    static bool done[std::size(kDuckers)] = {};
+    static bool stopped = false;
+    static bool left[std::size(kDuckers)] = {};  // not the game's: never written
+    static int holds[std::size(kDuckers)] = {-1, -1};  // 1 lifted, 0 the game's own, -1 not written
+    const int want = g_throughFights ? 1 : 0;
+    bool pending = false;
+    for (size_t i = 0; i < std::size(kDuckers); ++i)
+    {
+        pending = pending || (!left[i] && holds[i] != want);
+    }
+    if (stopped || !pending)
+    {
+        return;
+    }
     if (!lock)
     {
+        stopped = true;
         Log("the combat and police music duck is not this game build's - traffic radios still go quiet under it");
-        return true;
+        return;
     }
     if (!TryEnterCriticalSection(lock))
     {
-        return false;
+        return;
     }
-    bool all = true;
     for (size_t i = 0; i < std::size(kDuckers); ++i)
     {
-        if (done[i])
+        if (left[i] || holds[i] == want)
         {
             continue;
         }
-        switch (SafeLiftDuck(kDuckers[i]))
+        const std::string music = i == 0 ? "combat music" : "police music";
+        switch (SafeSetDuck(kDuckers[i], want ? 0.0f : kDuckVolume))
         {
-        case Duck::Lifted:
-            done[i] = true;
-            Log(std::string(i == 0 ? "combat" : "police") + " music no longer ducks traffic radios");
+        case Duck::Set:
+            holds[i] = want;
+            Log(music + (want ? " no longer ducks traffic radios" : " ducks traffic radios, as in the game"));
             break;
         case Duck::Unexpected:
-            done[i] = true;
-            Log(std::string(i == 0 ? "combat" : "police") +
-                " music's duck on traffic radios is not the game's - left as it is");
+            left[i] = true;
+            Log(music + "'s duck on traffic radios is not the game's - left as it is");
             break;
         case Duck::NotLoaded:
-            all = false;
             break;
         }
     }
     LeaveCriticalSection(lock);
-    return all;
 }
 } // namespace atr

@@ -29,6 +29,7 @@ float g_weightDetached = 0.75f;
 float g_weightGlass = 0.25f;
 
 bool g_forceOpen = false;  // tuning build: every traffic car open-air
+bool g_newCar = false;
 #ifdef ATR_TUNE
 // Tuning build only: cars read, found as vehicles and open, since the last perf line.
 uint32_t g_carsRead = 0, g_carsFound = 0, g_carsOpen = 0;
@@ -39,8 +40,13 @@ struct Car
     float openness = 0.0f;
     int convertible = -1;  // not read yet
     int player = -1;       // the player's own vehicle: not read yet
+    bool outside = false;  // placed by a quest or the world, and not taken by the player
 };
 std::unordered_map<uint64_t, Car> g_cars;  // by entity id
+
+// Cars created as traffic, and cars the player has driven, since the save was loaded. The scripts write it.
+std::mutex g_keepLock;
+std::set<uint64_t> g_keep;
 
 // The openness this plugin set, by game object.
 std::unordered_map<uint64_t, float> g_openSet;
@@ -54,6 +60,8 @@ struct CarRtti
     RED4ext::CBaseFunction* door = nullptr;
     RED4ext::CBaseFunction* window = nullptr;
     RED4ext::CBaseFunction* isPlayer = nullptr;
+    RED4ext::CBaseFunction* isCrowd = nullptr;
+    RED4ext::CBaseFunction* isStolen = nullptr;
 };
 
 bool ResolveCarRtti(CarRtti& aOut)
@@ -72,7 +80,10 @@ bool ResolveCarRtti(CarRtti& aOut)
     aOut.door = ps->GetFunction("GetDoorState");
     aOut.window = ps->GetFunction("GetWindowState");
     aOut.isPlayer = aOut.vehicle->GetFunction("IsPlayerVehicle");
-    return aOut.find && aOut.ps && aOut.recordId && aOut.door && aOut.window && aOut.isPlayer;
+    aOut.isCrowd = aOut.vehicle->GetFunction("IsCrowdVehicle");
+    aOut.isStolen = ps->GetFunction("GetIsStolen");
+    return aOut.find && aOut.ps && aOut.recordId && aOut.door && aOut.window && aOut.isPlayer && aOut.isCrowd &&
+           aOut.isStolen;
 }
 
 // A door or window state (both enums: 0 closed, 1 open, 2 detached for doors).
@@ -119,7 +130,7 @@ using GlassShatteredFn = bool (*)(uintptr_t aGlass);
 GlassShatteredFn GlassCheck()
 {
     static const auto shattered =
-        g_build ? AtRva<GlassShatteredFn>(g_build->glassShattered, kGlassShatteredPrologue) : nullptr;
+        g_build ? AtRva<GlassShatteredFn>(g_build->glassShattered, g_build->glassShatteredPrologue) : nullptr;
     // The offsets as the game's own code uses them: OnGlassDestruction reads the vehicle's destruction, the save
     // code +0x2a4, +0x298 and +0x2a8. SelectBuild checked the same bytes.
     return g_build ? shattered : nullptr;
@@ -173,6 +184,19 @@ float CarOpenness(const CarRtti& aRtti, RED4ext::ScriptGameInstance& aGame, uint
         RED4ext::ExecuteFunction(entity.instance, aRtti.isPlayer, &player);
         aCar.player = player ? 1 : 0;
     }
+    RED4ext::Handle<RED4ext::IScriptable> ps;
+    RED4ext::ExecuteFunction(entity.instance, aRtti.ps, &ps);
+    bool crowd = true;
+    bool stolen = false;
+    RED4ext::ExecuteFunction(entity.instance, aRtti.isCrowd, &crowd);
+    if (ps)
+    {
+        RED4ext::ExecuteFunction(ps.instance, aRtti.isStolen, &stolen);
+    }
+    {
+        std::lock_guard guard(g_keepLock);
+        aCar.outside = !crowd && !stolen && aCar.player != 1 && !g_keep.contains(aEntityId);
+    }
     if (aCar.convertible < 0)
     {
         RED4ext::TweakDBID record;
@@ -186,8 +210,7 @@ float CarOpenness(const CarRtti& aRtti, RED4ext::ScriptGameInstance& aGame, uint
     static const auto shattered = GlassCheck();
     float open = shattered ? g_weightGlass * SafeGlassBroken(shattered, reinterpret_cast<uintptr_t>(entity.instance))
                            : 0.0f;
-    RED4ext::Handle<RED4ext::IScriptable> ps;
-    if (RED4ext::ExecuteFunction(entity.instance, aRtti.ps, &ps) && ps)
+    if (ps)
     {
         for (int door = 0; door < kSeatDoors; ++door)
         {
@@ -243,10 +266,11 @@ void ReadCars()
     static CarRtti rtti;
     static int resolved = 0;  // 1 found, -1 not this game build's
     const uint64_t now = GetTickCount64();
-    if (resolved < 0 || now < next)
+    if (resolved < 0 || (now < next && !g_newCar))
     {
         return;
     }
+    g_newCar = false;
     next = now + 250;
     if (!resolved)
     {
@@ -292,6 +316,24 @@ bool IsPlayerCar(uint64_t aKey)
 {
     const auto car = g_cars.find(aKey);
     return car != g_cars.end() && car->second.player == 1;
+}
+
+bool IsOutsideTraffic(uint64_t aKey)
+{
+    const auto car = g_cars.find(aKey);
+    return car != g_cars.end() && car->second.outside;
+}
+
+void KeepRadio(uint64_t aCar)
+{
+    std::lock_guard guard(g_keepLock);
+    g_keep.insert(aCar);
+}
+
+void ForgetCars()
+{
+    std::lock_guard guard(g_keepLock);
+    g_keep.clear();
 }
 
 float OpennessOf(const LiveVoice& aVoice)

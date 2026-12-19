@@ -1,5 +1,23 @@
 # Changelog - Audible Traffic Radios
 
+### [2026-12-19] Session
+- **[AudibleTrafficRadios] [Build.hpp, Patches.cpp, Main.cpp] v1.2.0**:
+    - [New] Game 2.51 support: one DLL for 2.5 and 2.51 on RED4ext.SDK a8387fdd, with a 2.51 address table. The silent
+      predicate is one block on 2.51, so both gate patches have their own sites there.
+    - [Removed] Game 2.31: its table, DLL, `compat/` and the `game231` artifact. 2.31 players stay on 1.1.0.
+- **[AudibleTrafficRadios] [Picker.cpp] v1.2.0**:
+    - [New] An even station pick (T140): `RadioSystem::GetRandomStation` (hash 68099298) hooked at its start.
+- **[AudibleTrafficRadios] [Settings.reds, Traffic.reds, Natives.cpp, OpenAir.cpp, Levels.cpp] v1.2.0**:
+    - [New] The mod ships scripts and needs redscript and Mod Settings. The page: a switch per station (T143), the share of
+      traffic cars with a window down (T130), the player's own car heard from outside (T129), the traffic radio volume, how far
+      apart cars are in level, the share of cars with their radio on, other radios while the car radio is on, and through fights and a wanted level.
+    - [New] Cars a quest or the world placed have no traffic radio (T162). Traffic cars are named to the plugin as they
+      are created, because the game clears `IsCrowdVehicle` when one leaves its lane.
+    - [Change] A car is read the frame its radio voice starts, not up to 250 ms later.
+    - [Fix] The window share scatters the entity id first: ids come in runs, and taken as they are, 27 of 73 cars had a
+      window down at 25%.
+    - [Verified] Both games, final build: every byte check passes and every feature attaches.
+
 ### [2026-11-02] Session
 - **[AudibleTrafficRadios] [Build.hpp, Wwise.cpp, Main.cpp, every feature file] v1.1.0**:
     - [New] Game 2.5 support. Every address outside the two hash-resolved radio functions moves to `Build.hpp`,

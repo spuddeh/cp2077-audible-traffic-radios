@@ -141,6 +141,30 @@ float CurveValueFor(float aDb)
     return 0.5f - std::sin(std::asin(1.0f - 2.0f * t) / 3.0f);
 }
 
+// The setting: how far apart the loudest and the quietest car are. The middle of the range stays where it is, so the
+// street as a whole keeps its level; at 0 every car plays there.
+constexpr float kLevelMiddle = 4.5f;
+std::atomic<int32_t> g_spreadDb = 9;
+
+// On the game thread, before the voices are levelled: a new range moves the mixer (Muffle writes it) and levels every
+// live voice again.
+void ApplySpread()
+{
+    static int32_t applied = 9;
+    const int32_t spread = g_spreadDb;
+    if (spread == applied)
+    {
+        return;
+    }
+    applied = spread;
+    g_levelTop = kLevelMiddle + spread / 2.0f;
+    g_levelBottom = kLevelMiddle - spread / 2.0f;
+    g_levelled.clear();
+    char line[96];
+    std::snprintf(line, sizeof(line), "cars differ by up to %d dB: %+.1f to %+.1f dB", spread, g_levelBottom, g_levelTop);
+    Log(line);
+}
+
 void LevelVoices()
 {
     static const uintptr_t rootSlot = ResolveByHash(kHashEngineRoot);
@@ -177,6 +201,7 @@ void LevelVoices()
             const float lower = span * (1.0f - ShareOf(voices[i].key));
             g_voices[voices[i].playingId] =
                 LiveVoice{voices[i].key, voices[i].receiver, voices[i].car, ~0ull, g_levelTop + lower};
+            g_newCar = g_newCar || voices[i].car;
             // Bypass the parameter's own smoothing, which is built for a car's speed: the level applies at once.
             setRtpc(kRtpcEngageMovingFaster, CurveValueFor(lower), voices[i].playingId, 0, kCurveLinear, true);
 #ifdef ATR_TUNE
@@ -203,6 +228,7 @@ void LevelVoices()
 constexpr uint32_t kRtpcOwnCar = 3888816778;          // atr_own_car
 constexpr uint32_t kRtpcCarRadioVolume = 2663631704;  // volume_music_car_radio
 constexpr float kSilentDb = -96.0f;
+std::atomic<bool> g_ownCarPlays = true;
 
 float SliderDb(float aSlider)
 {
@@ -268,7 +294,8 @@ void OwnCar()
     {
         return;
     }
-    const float db = SliderDb(slider);
+    const bool plays = g_ownCarPlays;
+    const float db = plays ? SliderDb(slider) : kSilentDb;
     for (auto& [playingId, voice] : g_voices)
     {
         if (!voice.car || !IsPlayerCar(voice.key) || std::fabs(voice.ownCarDb - db) < 0.05f)
@@ -277,6 +304,10 @@ void OwnCar()
         }
         setRtpc(kRtpcEngageMovingFaster, CurveValueFor(0.0f), playingId, 0, kCurveLinear, true);
         setRtpc(kRtpcOwnCar, db, playingId, 0, kCurveLinear, true);
+        if (!plays)
+        {
+            Log("the player's own car " + std::to_string(voice.key) + " is silent from outside, by the setting");
+        }
         voice.ownCarDb = db;
         voice.levelDb = g_levelTop + db;
 #ifdef ATR_TUNE
@@ -288,4 +319,29 @@ void OwnCar()
     }
 }
 
+// --- 12. cars outside traffic ---
+// A car a quest or the world placed plays the station of its own sound set, through the NPC receivers, until the
+// player is in it and the quest's station takes over. Its voice is silenced on atr_own_car, and comes back when the
+// player takes the car.
+void LeaveQuestCars()
+{
+    static const auto setRtpc =
+        g_build ? AtRva<AkSetRtpcByPlayingIdFn>(g_build->setRtpcByPlayingId, kSetRtpcByPlayingIdPrologue) : nullptr;
+    if (!setRtpc)
+    {
+        return;
+    }
+    for (auto& [playingId, voice] : g_voices)
+    {
+        const bool outside = voice.car && IsOutsideTraffic(voice.key);
+        if (outside == voice.silenced || IsPlayerCar(voice.key))
+        {
+            continue;
+        }
+        setRtpc(kRtpcOwnCar, outside ? kSilentDb : 0.0f, playingId, 0, kCurveLinear, true);
+        voice.silenced = outside;
+        Log("car " + std::to_string(voice.key) +
+            (outside ? " is not traffic: its radio is left silent" : " is the player's now: its radio plays"));
+    }
+}
 } // namespace atr

@@ -59,6 +59,12 @@ $semver = Select-String -Path (Join-Path $Plugin 'src\*.cpp') -Pattern 'RED4EXT_
     Select-Object -First 1
 if (-not $semver) { throw 'no RED4EXT_V1_SEMVER(...) in plugin/src' }
 $Version = ($semver.Matches[0].Groups[1..3] | ForEach-Object Value) -join '.'
+# Every other version string in plugin/src (a kModVersion constant, a "Mod Version:" header) must name the same
+# version: the semver alone picks the symbols/ folder, so a bump that misses it overwrites the last version's PDB.
+$others = Select-String -Path (Join-Path $Plugin 'src\*.cpp') -Pattern 'kModVersion\s*=\s*"([^"]+)"|Mod Version:\s*(\S+)' -AllMatches |
+    ForEach-Object { $_.Matches } | ForEach-Object { if ($_.Groups[1].Success) { $_.Groups[1].Value } else { $_.Groups[2].Value } }
+$stray = @($others | Where-Object { $_ -ne $Version } | Sort-Object -Unique)
+if ($stray) { throw "RED4EXT_V1_SEMVER says $Version but plugin/src also names $($stray -join ', '): set every version string to one value" }
 
 $extra = @($Config.cmake | Where-Object { $_ })
 if ($Variant) {

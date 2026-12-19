@@ -57,8 +57,8 @@ bool Passes(const Build& aBuild)
            Holds(aBuild.criticalLeave, kCriticalLeavePrologue) && Holds(aBuild.setAkProp, kSetAkPropPrologue) &&
            Holds(aBuild.nodeAddRtpcCurve, kNodeAddRtpcCurvePrologue) &&
            Holds(aBuild.fxAddRtpcCurve, aBuild.fxAddRtpcCurvePrologue) &&
-           Holds(aBuild.glassShattered, kGlassShatteredPrologue) && Holds(aBuild.glassDestructionRead, destruction) &&
-           Holds(aBuild.glassCountRead, kGlassCountBytes) && Holds(aBuild.glassPanesRead, kGlassPanesBytes) &&
+           Holds(aBuild.glassShattered, aBuild.glassShatteredPrologue) && Holds(aBuild.glassDestructionRead, destruction) &&
+           Holds(aBuild.glassCountRead, aBuild.glassCountBytes) && Holds(aBuild.glassPanesRead, kGlassPanesBytes) &&
            Holds(aBuild.glassWindshieldRead, kGlassWindshieldBytes);
 }
 } // namespace

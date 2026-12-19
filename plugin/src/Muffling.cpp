@@ -7,7 +7,7 @@ namespace atr
 // --- 5. muffled from inside a car ---
 // veh_interior (290459857), read global through AK::SoundEngine::Query::GetRTPCValue, is the game's
 // own "inside a car" value: 1 in first person in a car, 0 in third person or on foot, lowered by broken glass. The
-// mixer follows it: volume g_levelTop + g_muffleDb * value, low-pass g_muffleLpf * value.
+// mixer follows it: volume g_levelTop + g_volumeDb + g_muffleDb * value, low-pass g_muffleLpf * value.
 //
 // Both the query and the mixer write enter Wwise's global lock, a CRITICAL_SECTION the audio thread holds for its
 // whole render pass, so waiting on it stalls the game thread for milliseconds. The lock is tried instead: when the
@@ -15,6 +15,7 @@ namespace atr
 // Its address is the lea at +0x17 in CAkFunctionCritical's enter: 48 8D 0D rel32.
 constexpr uint32_t kRtpcVehInterior = 290459857;
 float g_interior = -1.0f;  // the value the mixer was last written for
+std::atomic<float> g_volumeDb = 0.0f;
 
 float SafeInterior(AkGetRtpcValueFn aGet)
 {
@@ -70,16 +71,26 @@ void Muffle()
 void MuffleLocked(AkGetRtpcValueFn get, bool* aStopped)
 {
     const float interior = SafeInterior(get);
-    if (interior < 0.0f || std::fabs(interior - g_interior) < 0.01f)
+    const float volume = g_volumeDb;
+    static float written = 0.0f;           // the volume setting the mixer was last written for
+    static float writtenTop = g_levelTop;  // and the top of the cars' range
+    if (interior < 0.0f || (std::fabs(interior - g_interior) < 0.01f && volume == written && g_levelTop == writtenTop))
     {
         return;
     }
-    const float target = g_levelTop + g_muffleDb * interior;
+    const float target = g_levelTop + volume + g_muffleDb * interior;
     float found = 0.0f;
     if (SetMixerVolume(target, g_mixerNow, g_muffleLpf * interior, &found) == Mixer::Set)
     {
         g_mixerNow = target;
         g_interior = interior;
+        writtenTop = g_levelTop;
+        if (volume != written)
+        {
+            Log("traffic radio volume " + std::to_string(static_cast<int>(volume)) + " dB: the mixer plays at " +
+                std::to_string(found) + " dB");
+            written = volume;
+        }
 #ifdef ATR_TUNE
         char line[128];
         std::snprintf(line, sizeof(line), "muffle: veh_interior %.2f, mixer %+.1f dB, low-pass %.0f", interior, target,

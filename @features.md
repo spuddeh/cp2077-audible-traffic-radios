@@ -19,10 +19,14 @@ Every feature is one of two kinds, and a new one is added here as one or the oth
 | Open cars fill the street's echo | Expanded | the game's own area reverb, which each traffic radio already sends to; only the amount moves |
 | Through fights and a wanted level | Expanded | combat and police music's own duck on the traffic radio bus, set to 0 |
 | Growl FM, Impulse, Dark Star, Royal Blue on themed traffic lists | Expanded | the stations and the list mechanism; the theming follows vanilla's (Delamain, Villefort) |
-| HKGN on ordinary traffic cars (game 2.5) | Expanded | the station, which the game puts on no traffic list, and the list mechanism |
+| An even station pick | Expanded | the stations and the car's own list; the game's pick leans towards stations already playing |
+| Windows down on some traffic cars | Expanded | the window state, pose and open-air sound; the game never opens them on traffic |
+| Quest and world cars left out | Expanded | `IsCrowdVehicle`; the mod's own louder level made these heard |
+| Settings: stations, windows, your own car | Expanded | nothing; Mod Settings page |
+| HKGN on ordinary traffic cars (game 2.5 on) | Expanded | the station, which the game puts on no traffic list, and the list mechanism |
 
 ## Game builds
-- [x] Game 2.5 and 2.31, each with its own DLL (2.31 as a second main file) and its own address table in `plugin/src/Build.hpp`, picked by its byte checks. The addresses below are 2.31's; 2.5's are in the table.
+- [x] Game 2.5 and 2.51 in one DLL, each with its own address table in `plugin/src/Build.hpp`, picked by its byte checks. The addresses below are 2.31's; the tables hold the rest. 2.31 stays on 1.1.0.
 
 ## Implemented
 - [x] A station that only traffic cars are tuned to plays (radio mode 1: one byte in the station's silent
@@ -52,6 +56,10 @@ Every feature is one of two kinds, and a new one is added here as one or the oth
   attached to the NPC mixer once at load (`SetRTPC` virtual, `0x1adda50`).
 - [x] Through fights and a wanted level: the -96 dB duck that combat and police music put on the NPC radio bus is
   set to 0 on both ducking buses (`+0x110` list, entry target `+0x08`, volume `+0x0c`).
+- [x] An even station pick (T140): `RadioSystem::GetRandomStation` hooked by hash; every station on the car's list equally likely, police and switched-off stations out.
+- [x] Settings page through Mod Settings (redscript, `r6/scripts/AudibleTrafficRadios/`): a switch per vanilla station (T143), the share of traffic cars with a window down (T130, 25%), the player's own car heard from outside (T129), the volume (-12 to +6 dB on the mixer), the difference between cars (0 to 12 dB around +4.5), the share of cars with their radio on (30 = the game's own), other radios while the car radio is on, and through fights and a wanted level.
+- [x] Windows down on a share of traffic cars (T130): the state set before `EvaluateWindowState`, so it is there from the car's creation; driver's window, and the front passenger's on two in five of them.
+- [x] Cars outside traffic silenced (T162): not a crowd vehicle when created, not the player's, stolen or driven by the player.
 - [x] Every address and byte is verified before use; on any other game build the plugin logs and does nothing.
 - [x] Tuning build (`ATR_TUNE`): `atr_tune.txt` (`levels`, `muffle`, `open 1` for every car fully open,
   `weights <window> <door> <torn-off> <pane>`) applied live; every 10 s a `perf:`, `cars:` and `playing:` line
@@ -61,6 +69,20 @@ Every feature is one of two kinds, and a new one is added here as one or the oth
 - [x] `docs/HOW-IT-WORKS.md`: the technical write-up for modders.
 
 ## Verified in game (Testing)
+- 2026-12-19: difference between cars: live voices all level at 0 on both games; on 2.5, spread wider at 12 and back to the same levels at 9.
+- 2026-12-19: volume: the mixer reads -3, 9 and 15 dB at -12, 0 and +6 (2.5); -12 took the diegetic meter from -31 to -45 dB.
+- 2026-12-19 (2.5): radio chance: at 0 no radio started after the change; back at 30 every sound set holds the game's value.
+- 2026-12-19: other radios off while V's car radio is on: every radio in earshot silent (4.6 on 2.5, 1.6 on 2.51), playing again when switched on.
+- 2026-12-19: wanted level with the fight setting off: traffic radios silent on the meter; on: -26 dB (2.5) and -19 dB (2.51) under the police music.
+- 2026-12-19 (2.51): a setting saved through Mod Settings applies at once and is there after a restart.
+- 2026-12-19 (2.51): even pick, same spot and setup with RadioXL stations, 10 minutes: 7.1 different stations a minute (5.4 before), top three 32% of 186 picks (36%), up to 8 stations within 35 m (6).
+- 2026-12-19 (2.51): stations switched off are not picked, River's car goes silent, seven cars panicked out of traffic keep their radio, and the own-car switch silences the summoned 911.
+- 2026-12-19: share of traffic cars with a window down at the 25% setting: 21 of 73 on 2.51, 31 of 133 on 2.5.
+- 2026-12-19 (2.5): even pick, Kabuki, Radioport Fixes 1.4.0, 10 minutes: 7.7 different stations a minute (4.9 before), top three 32% of 193 picks (36%), up to 8 stations within 35 m (6).
+- 2026-12-19 (2.5): only Ritual FM switched on: 54 of 54 picks after the change. All 14 station names resolve.
+- 2026-12-19 (2.5): windows: 5 of 15 cars open at creation (90 to 146 m), none changed after; the glass drops at about 80 m in 0.3 s and does not move below 75 m (31 cars).
+- 2026-12-19 (2.5): `Vehicle.sobchak_vehicle` with its radio on goes silent; a truck that left traffic in a panic keeps its radio.
+- 2026-12-19 (2.5): own-car switch off: the summoned 911 is silenced as its radio starts. A normal exit turns the car and radio off together, and nothing comes back on (two tries); a jump out at speed leaves the car on for 11 s, by the game's own script.
 - 2026-10-07: the player's own car (summoned, radio on, player outside) is recognised by `IsPlayerVehicle`, set to
   the top of the range, and follows the Car Radio slider on the voice: -9.0 dB at 50, -16.0 at 25, -96 at 0, back
   at 100 (ctx `+0x88`).
@@ -108,8 +130,3 @@ Every feature is one of two kinds, and a new one is added here as one or the oth
   the player have engine sound and 30% of them start a radio (the game's own chance, kept), and the traffic picker
   (`RadioSystem::GetRandomStation(ArraySpan)`) sends 60% of picks to a station already playing and, once 4 stations
   are active, only to those. The last 7 starts in the run all landed on the 2 active stations. Backlog T140.
-- [ ] An even traffic station pick (T140): replace the traffic picker so a car picks evenly from its own list, active
-  or not, police excluded. Its only caller is `TrafficVehicleEmitter::PlayRadio`, so only traffic changes. A new
-  car within earshot then pushes a far, inaudible station out of the four-slot list (nearest first) instead of
-  joining a playing one. Hook by RED4ext hash, an entry in both build tables. Test at Kabuki with the probe:
-  distinct stations within 35 m, and any station within 35 m left without a slot.
